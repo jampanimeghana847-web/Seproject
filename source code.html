@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sudoku Game</title>
+  <style>
+* { box-sizing: border-box; }
+body { margin: 0; padding: 24px; font-family: Arial, sans-serif; background: #eef3f8; color: #18324f; }
+.container { max-width: 850px; margin: auto; background: white; padding: 24px; border-radius: 14px; box-shadow: 0 5px 22px #18324f18; }
+header { text-align: center; background: #183b63; color: white; padding: 18px; border-radius: 10px; }
+header h1 { margin: 0 0 8px; letter-spacing: 1px; }
+header p { margin: 0; }
+.toolbar { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 20px 0; flex-wrap: wrap; }
+button, select { border: 1px solid #8ba5bd; border-radius: 6px; padding: 10px 14px; font-size: 15px; cursor: pointer; background: #eaf2fa; color: #18324f; }
+button:hover { background: #d4e6f7; }
+#newGame { background: #276da8; color: white; border-color: #276da8; }
+.game-layout { display: grid; grid-template-columns: minmax(280px, 1fr) 210px; gap: 24px; align-items: start; }
+.board { width: min(100%, 450px); aspect-ratio: 1; display: grid; grid-template-columns: repeat(9, 1fr); border: 3px solid #183b63; margin: auto; }
+.cell { min-width: 0; border: 1px solid #b7c5d2; text-align: center; font-size: clamp(15px, 3.5vw, 23px); font-weight: 600; color: #276da8; background: white; cursor: pointer; display: grid; place-items: center; }
+.cell.fixed { color: #18324f; background: #edf2f6; cursor: default; }
+.cell.selected { background: #cce5fb; outline: 2px solid #276da8; outline-offset: -2px; }
+.cell.conflict { background: #ffdada; color: #a01818; }
+.cell:nth-child(3n) { border-right: 2px solid #183b63; }
+.cell:nth-child(9n) { border-right: 0; }
+.cell:nth-child(n+19):nth-child(-n+27), .cell:nth-child(n+46):nth-child(-n+54) { border-bottom: 2px solid #183b63; }
+.numbers { display: grid; grid-template-columns: repeat(9, 1fr); gap: 5px; max-width: 450px; margin: 12px auto; }
+.numbers button { padding: 10px 0; font-weight: bold; }
+.actions { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.status { text-align: center; min-height: 24px; font-weight: 600; color: #276da8; }
+aside { background: #f2f6fa; padding: 16px; border-radius: 8px; line-height: 1.6; }
+aside h2 { margin-top: 0; }
+@media (max-width: 650px) { body { padding: 10px; } .container { padding: 14px; } .game-layout { grid-template-columns: 1fr; } aside { order: 2; } }
+
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header><h1>SUDOKU GAME</h1><p>Fill every row, column and 3 × 3 box with digits 1–9.</p></header>
+
+    <section class="toolbar">
+      <label for="difficulty">Difficulty</label>
+      <select id="difficulty">
+        <option value="easy">Easy</option>
+        <option value="medium">Medium</option>
+        <option value="hard">Hard</option>
+      </select>
+      <button id="newGame">New Game</button>
+    </section>
+
+    <div class="game-layout">
+      <div>
+        <div id="board" class="board" aria-label="Sudoku board"></div>
+        <div class="numbers" id="numbers"></div>
+        <div class="actions">
+          <button id="erase">Erase</button>
+          <button id="hint">Hint</button>
+          <button id="check">Check</button>
+          <button id="reset">Reset</button>
+        </div>
+        <p id="status" class="status" aria-live="polite">Choose an empty cell to begin.</p>
+      </div>
+      <aside>
+        <h2>How to Play</h2>
+        <ol>
+          <li>Select an empty cell.</li>
+          <li>Choose a digit from 1 to 9.</li>
+          <li>Do not repeat a digit in a row, column or 3 × 3 box.</li>
+          <li>Use Hint if you need help.</li>
+          <li>Press Check when you finish.</li>
+        </ol>
+      </aside>
+    </div>
+  </main>
+  <script>
+// Sudoku Game: puzzle, input, validation, hint, check and reset modules.
+const puzzles = {
+  easy: [
+    "530070000","600195000","098000060","800060003","400803001",
+    "700020006","060000280","000419005","000080079"
+  ],
+  medium: [
+    "000260701","680070090","190004500","820100040","004602900",
+    "050003028","009300074","040050036","703018000"
+  ],
+  hard: [
+    "100007090","030020008","009600500","005300900","010080002",
+    "600004000","300000010","040000007","007000300"
+  ]
+};
+
+const solutions = {
+  easy: [
+    "534678912","672195348","198342567","859761423","426853791",
+    "713924856","961537284","287419635","345286179"
+  ],
+  medium: [
+    "435269781","682571493","197834562","826195347","374682915",
+    "951743628","519326874","248957136","763418259"
+  ],
+  hard: [
+    "162857493","534129678","789643521","475312986","913586742",
+    "628794135","356478219","241935867","897261354"
+  ]
+};
+
+let puzzle = [], solution = [], grid = [], fixed = [], selected = null;
+const board = document.getElementById("board");
+const statusText = document.getElementById("status");
+const difficulty = document.getElementById("difficulty");
+
+function startGame() {
+  const level = difficulty.value;
+  puzzle = puzzles[level].map(row => row.split("").map(Number));
+  solution = solutions[level].map(row => row.split("").map(Number));
+  grid = puzzle.map(row => [...row]);
+  fixed = puzzle.map(row => row.map(value => value !== 0));
+  selected = null;
+  renderBoard();
+  status("New " + level + " puzzle loaded.");
+}
+
+function renderBoard() {
+  board.innerHTML = "";
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const cell = document.createElement("button");
+      cell.type = "button";
+      cell.className = "cell";
+      cell.textContent = grid[r][c] || "";
+      if (fixed[r][c]) cell.classList.add("fixed");
+      if (selected && selected[0] === r && selected[1] === c) cell.classList.add("selected");
+      if (grid[r][c] && hasConflict(r, c, grid[r][c])) cell.classList.add("conflict");
+      cell.setAttribute("aria-label", `Row ${r+1}, column ${c+1}, ${grid[r][c] || "empty"}`);
+      cell.addEventListener("click", () => selectCell(r, c));
+      board.appendChild(cell);
+    }
+  }
+}
+
+function selectCell(r, c) {
+  if (fixed[r][c]) {
+    selected = null;
+    renderBoard();
+    status("This is a fixed clue and cannot be changed.");
+    return;
+  }
+  selected = [r, c];
+  renderBoard();
+  status(`Selected row ${r+1}, column ${c+1}. Choose a number.`);
+}
+
+function hasConflict(row, col, value) {
+  for (let i = 0; i < 9; i++) {
+    if (i !== col && grid[row][i] === value) return true;
+    if (i !== row && grid[i][col] === value) return true;
+  }
+  const startRow = Math.floor(row / 3) * 3;
+  const startCol = Math.floor(col / 3) * 3;
+  for (let r = startRow; r < startRow + 3; r++) {
+    for (let c = startCol; c < startCol + 3; c++) {
+      if ((r !== row || c !== col) && grid[r][c] === value) return true;
+    }
+  }
+  return false;
+}
+
+function enterNumber(value) {
+  if (!selected) return status("Please select an empty cell first.");
+  const [r, c] = selected;
+  if (fixed[r][c]) return status("Fixed clues cannot be edited.");
+  grid[r][c] = value;
+  renderBoard();
+  status(hasConflict(r, c, value) ? "Conflict found in the row, column or 3 × 3 box." : "Number entered.");
+}
+
+function buildNumberButtons() {
+  const holder = document.getElementById("numbers");
+  for (let n = 1; n <= 9; n++) {
+    const button = document.createElement("button");
+    button.textContent = n;
+    button.addEventListener("click", () => enterNumber(n));
+    holder.appendChild(button);
+  }
+}
+
+function eraseEntry() {
+  if (!selected) return status("Select a cell before using Erase.");
+  const [r, c] = selected;
+  if (fixed[r][c]) return status("Fixed clues cannot be erased.");
+  grid[r][c] = 0;
+  renderBoard();
+  status("Entry erased.");
+}
+
+function giveHint() {
+  if (!selected) return status("Select an empty cell before requesting a hint.");
+  const [r, c] = selected;
+  if (fixed[r][c]) return status("Select an editable empty cell for a hint.");
+  if (grid[r][c] !== 0) return status("Erase this entry before requesting a hint.");
+  grid[r][c] = solution[r][c];
+  renderBoard();
+  status("Hint: the correct number has been entered.");
+  checkCompletion();
+}
+
+function checkPuzzle() {
+  if (grid.some(row => row.some(value => value === 0))) {
+    return status("Puzzle is incomplete. Fill all empty cells.");
+  }
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      if (grid[r][c] !== solution[r][c]) {
+        return status("The solution is not correct yet. Check the highlighted conflicts.");
+      }
+    }
+  }
+  status("Congratulations! Sudoku puzzle completed successfully.");
+}
+
+function checkCompletion() {
+  if (grid.every(row => row.every(value => value !== 0))) checkPuzzle();
+}
+
+function resetPuzzle() {
+  grid = puzzle.map(row => [...row]);
+  selected = null;
+  renderBoard();
+  status("Puzzle reset. Original clues are restored.");
+}
+
+function status(message) { statusText.textContent = message; }
+
+document.getElementById("newGame").addEventListener("click", startGame);
+document.getElementById("erase").addEventListener("click", eraseEntry);
+document.getElementById("hint").addEventListener("click", giveHint);
+document.getElementById("check").addEventListener("click", checkPuzzle);
+document.getElementById("reset").addEventListener("click", resetPuzzle);
+difficulty.addEventListener("change", startGame);
+
+buildNumberButtons();
+startGame();
+
+  </script>
+</body>
+</html>
